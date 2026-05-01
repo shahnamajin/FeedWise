@@ -1,0 +1,7 @@
+Django>=4.2,<5.0
+djangorestframework
+djangorestframework-simplejwt
+mysqlclient
+vaderSentiment
+python-dotenv>=1.0.0
+django-cors-headers

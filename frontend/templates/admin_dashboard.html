@@ -1,0 +1,485 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="fw-bold">Admin Dashboard</h2>
+    </div>
+
+    <div class="card p-4 mb-4 admin-filter-card">
+        <h5 class="mb-3">Filter Feedback</h5>
+        <div class="row g-3 align-items-end admin-filter-row">
+            <div class="col-lg-4 col-md-6">
+                <label for="filter-keyword" class="form-label">Keyword</label>
+                <input type="text" class="form-control" id="filter-keyword" placeholder="Search message or user">
+            </div>
+            <div class="col-lg-3 col-md-6">
+                <label for="filter-sentiment" class="form-label">Sentiment</label>
+                <select class="form-select" id="filter-sentiment">
+                    <option value="">All</option>
+                    <option value="Positive">Positive</option>
+                    <option value="Neutral">Neutral</option>
+                    <option value="Negative">Negative</option>
+                </select>
+            </div>
+            <div class="col-lg-3 col-md-6">
+                <label for="filter-user" class="form-label">User Type</label>
+                <select class="form-select" id="filter-user">
+                    <option value="">All</option>
+                    <option value="registered">Registered Users</option>
+                    <option value="guest">Guests</option>
+                </select>
+            </div>
+            <div class="col-lg-2 col-md-6">
+                <button class="btn btn-outline-secondary w-100 admin-filter-reset" id="reset-filters-btn" type="button">Reset</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Charts Row -->
+    <div class="row mb-4">
+        <div class="col-md-6 mb-4">
+            <div class="card p-3 h-100">
+                <h5 class="text-center fw-bold text-muted">Sentiment Distribution</h5>
+                <div class="chart-container">
+                    <div id="sentimentChart" class="d3-chart"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6 mb-4">
+            <div class="card p-3 h-100">
+                <h5 class="text-center fw-bold text-muted">Monthly Trends</h5>
+                <div class="chart-container">
+                    <div id="trendChart" class="d3-chart"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Feedback Table -->
+    <div class="card p-4">
+        <h5 class="mb-3">All Feedback</h5>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>User</th>
+                        <th>Message</th>
+                        <th>Sentiment</th>
+                        <th>Score</th>
+                        <th>Date</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody id="all-feedback-list">
+                    <tr><td colspan="7" class="text-center">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    if (!TokenManager.isAuthenticated()) {
+        window.location.href = '/login/';
+    }
+
+    let allFeedbackData = [];
+    let visibleFeedbackData = [];
+
+    async function apiGet(url, headers) {
+        const separator = url.includes('?') ? '&' : '?';
+        return fetch(`${url}${separator}_=${Date.now()}`, {
+            method: 'GET',
+            headers,
+            cache: 'no-store'
+        });
+    }
+
+    async function loadAdminData() {
+        const headers = { 'Authorization': `Bearer ${TokenManager.getAccessToken()}` };
+        
+        // 1. Check if admin
+        try {
+            const userRes = await apiGet('/api/users/me/', headers);
+            const user = await userRes.json();
+            if (user.role !== 'admin') {
+                window.location.href = '/dashboard/';
+                return;
+            }
+        } catch(e) {
+            window.location.href = '/login/';
+            return;
+        }
+
+        let feedbackData = [];
+
+        // 2. Load All Feedback
+        try {
+            feedbackData = await loadAllFeedback();
+            allFeedbackData = feedbackData;
+            applyFilters();
+        } catch(e) {
+            console.error("Feedback list error:", e);
+        }
+
+        // 3. Load Summary Data for Charts
+        try {
+            const summaryRes = await apiGet('/api/summary/', headers);
+            if (summaryRes.ok) {
+                const data = await summaryRes.json();
+                const hasSummaryData =
+                    data.sentiment_distribution?.data?.length ||
+                    data.monthly_trends?.data?.length;
+
+                if (hasSummaryData) {
+                    renderCharts(data);
+                    return;
+                }
+            }
+        } catch(e) {
+            console.error("Chart load error:", e);
+        }
+
+        renderCharts(buildSummaryFromFeedback(feedbackData));
+    }
+
+    async function loadAllFeedback() {
+        try {
+            const headers = { 'Authorization': `Bearer ${TokenManager.getAccessToken()}` };
+            const fbRes = await apiGet('/api/feedback/', headers);
+            if (fbRes.ok) {
+                const fbData = await fbRes.json();
+                return fbData;
+            }
+        } catch(e) {
+            throw e;
+        }
+
+        return [];
+    }
+
+    async function deleteFeedback(id) {
+        if(!confirm('Are you sure you want to delete this feedback?')) return;
+        
+        try {
+            const headers = { 'Authorization': `Bearer ${TokenManager.getAccessToken()}` };
+            const res = await fetch(`/api/feedback/${id}/`, {
+                method: 'DELETE',
+                headers
+            });
+            if (res.ok) {
+                allFeedbackData = allFeedbackData.filter(item => item.id !== id);
+                applyFilters();
+                renderCharts(buildSummaryFromFeedback(allFeedbackData));
+            }
+        } catch(e) {
+            alert('Error deleting feedback');
+        }
+    }
+
+    function applyFilters() {
+        const keyword = document.getElementById('filter-keyword').value.trim().toLowerCase();
+        const sentiment = document.getElementById('filter-sentiment').value;
+        const userType = document.getElementById('filter-user').value;
+
+        const filteredData = allFeedbackData.filter(item => {
+            const username = (item.username || 'Guest').toLowerCase();
+            const message = (item.message || '').toLowerCase();
+            const matchesKeyword = !keyword || username.includes(keyword) || message.includes(keyword);
+            const matchesSentiment = !sentiment || item.sentiment === sentiment;
+            const isGuest = !item.username;
+            const matchesUserType =
+                !userType ||
+                (userType === 'guest' && isGuest) ||
+                (userType === 'registered' && !isGuest);
+
+            return matchesKeyword && matchesSentiment && matchesUserType;
+        });
+
+        visibleFeedbackData = filteredData;
+        renderFeedbackTable(filteredData);
+        renderCharts(buildSummaryFromFeedback(filteredData));
+    }
+
+    function renderFeedbackTable(feedbackData) {
+        const tbody = document.getElementById('all-feedback-list');
+        tbody.innerHTML = '';
+
+        if (!allFeedbackData.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No feedback found.</td></tr>';
+            return;
+        }
+
+        if (!feedbackData.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No feedback matches the selected filters.</td></tr>';
+            return;
+        }
+
+        feedbackData.forEach(item => {
+            tbody.innerHTML += `
+                <tr id="fb-row-${item.id}">
+                    <td>${item.id}</td>
+                    <td>${item.username || 'Guest'}</td>
+                    <td>${item.message}</td>
+                    <td><span class="badge badge-${item.sentiment}">${item.sentiment}</span></td>
+                    <td>${Number(item.polarity_score ?? 0).toFixed(2)}</td>
+                    <td>${formatDate(item.timestamp)}</td>
+                    <td>
+                        <button class="btn btn-sm btn-danger" onclick="deleteFeedback(${item.id})">
+                            <i class="fa-solid fa-trash"></i>
+                        </button>
+                    </td>
+                </tr>
+            `;
+        });
+    }
+
+    function renderCharts(data) {
+        renderSentimentChart(data.sentiment_distribution);
+        renderTrendChart(data.monthly_trends);
+    }
+
+    function renderEmptyChartState(containerId, message) {
+        const container = d3.select(`#${containerId}`);
+        container.selectAll('*').remove();
+
+        container
+            .append('div')
+            .attr('class', 'chart-empty-state')
+            .text(message);
+    }
+
+    function renderSentimentChart(sentimentData) {
+        const containerId = 'sentimentChart';
+        const container = d3.select(`#${containerId}`);
+        container.selectAll('*').remove();
+
+        if (!sentimentData.labels.length || !sentimentData.data.length) {
+            renderEmptyChartState(containerId, 'No sentiment data available');
+            return;
+        }
+
+        const width = container.node().clientWidth || 320;
+        const height = container.node().clientHeight || 300;
+        const radius = Math.min(width, height) * 0.3;
+        const colors = {
+            Positive: '#10b981',
+            Negative: '#ef4444',
+            Neutral: '#f59e0b'
+        };
+
+        const chartData = sentimentData.labels.map((label, index) => ({
+            label,
+            value: sentimentData.data[index],
+            color: colors[label] || '#6b7280'
+        }));
+
+        const svg = container
+            .append('svg')
+            .attr('viewBox', `0 0 ${width} ${height}`)
+            .attr('class', 'd3-svg');
+
+        const chartGroup = svg
+            .append('g')
+            .attr('transform', `translate(${width * 0.35}, ${height / 2})`);
+
+        const pie = d3.pie().value(d => d.value).sort(null);
+        const arc = d3.arc().innerRadius(radius * 0.55).outerRadius(radius);
+        const labelArc = d3.arc().innerRadius(radius * 1.1).outerRadius(radius * 1.1);
+
+        chartGroup
+            .selectAll('path')
+            .data(pie(chartData))
+            .join('path')
+            .attr('d', arc)
+            .attr('fill', d => d.data.color)
+            .attr('stroke', '#ffffff')
+            .attr('stroke-width', 3);
+
+        chartGroup
+            .append('text')
+            .attr('text-anchor', 'middle')
+            .attr('class', 'chart-center-value')
+            .attr('dy', '-0.2em')
+            .text(d3.sum(chartData, d => d.value));
+
+        chartGroup
+            .append('text')
+            .attr('text-anchor', 'middle')
+            .attr('class', 'chart-center-label')
+            .attr('dy', '1.2em')
+            .text('Feedback');
+
+        svg
+            .append('g')
+            .selectAll('text')
+            .data(pie(chartData))
+            .join('text')
+            .attr('transform', d => `translate(${labelArc.centroid(d)[0] + width * 0.35}, ${labelArc.centroid(d)[1] + height / 2})`)
+            .attr('class', 'chart-slice-label')
+            .attr('text-anchor', 'middle')
+            .text(d => d.data.value ? d.data.value : '');
+
+        const legend = svg
+            .append('g')
+            .attr('transform', `translate(${width * 0.68}, ${height * 0.25})`);
+
+        const legendItems = legend
+            .selectAll('g')
+            .data(chartData)
+            .join('g')
+            .attr('transform', (_, index) => `translate(0, ${index * 28})`);
+
+        legendItems
+            .append('circle')
+            .attr('r', 6)
+            .attr('cx', 0)
+            .attr('cy', 0)
+            .attr('fill', d => d.color);
+
+        legendItems
+            .append('text')
+            .attr('x', 14)
+            .attr('y', 4)
+            .attr('class', 'chart-legend-text')
+            .text(d => `${d.label} (${d.value})`);
+    }
+
+    function renderTrendChart(trendData) {
+        const containerId = 'trendChart';
+        const container = d3.select(`#${containerId}`);
+        container.selectAll('*').remove();
+
+        if (!trendData.labels.length || !trendData.data.length) {
+            renderEmptyChartState(containerId, 'No trend data available');
+            return;
+        }
+
+        const width = container.node().clientWidth || 320;
+        const height = container.node().clientHeight || 300;
+        const margin = { top: 20, right: 16, bottom: 56, left: 44 };
+        const innerWidth = width - margin.left - margin.right;
+        const innerHeight = height - margin.top - margin.bottom;
+
+        const chartData = trendData.labels.map((label, index) => ({
+            label,
+            value: trendData.data[index]
+        }));
+
+        const svg = container
+            .append('svg')
+            .attr('viewBox', `0 0 ${width} ${height}`)
+            .attr('class', 'd3-svg');
+
+        const chartGroup = svg
+            .append('g')
+            .attr('transform', `translate(${margin.left}, ${margin.top})`);
+
+        const x = d3.scaleBand()
+            .domain(chartData.map(d => d.label))
+            .range([0, innerWidth])
+            .padding(0.24);
+
+        const maxValue = d3.max(chartData, d => d.value) || 0;
+        const y = d3.scaleLinear()
+            .domain([0, Math.max(1, maxValue)])
+            .nice()
+            .range([innerHeight, 0]);
+
+        chartGroup
+            .append('g')
+            .call(d3.axisLeft(y).ticks(Math.min(5, maxValue + 1)).tickFormat(d3.format('d')))
+            .call(axis => axis.select('.domain').remove())
+            .call(axis => axis.selectAll('line').attr('stroke', '#dbe3f0'))
+            .call(axis => axis.selectAll('text').attr('fill', '#6b7280').attr('font-size', 12));
+
+        chartGroup
+            .append('g')
+            .attr('transform', `translate(0, ${innerHeight})`)
+            .call(d3.axisBottom(x))
+            .call(axis => axis.select('.domain').attr('stroke', '#cbd5e1'))
+            .call(axis => axis.selectAll('text').attr('fill', '#6b7280').attr('font-size', 12))
+            .selectAll('text')
+            .attr('transform', 'rotate(-18)')
+            .style('text-anchor', 'end');
+
+        chartGroup
+            .append('g')
+            .attr('class', 'chart-grid')
+            .call(
+                d3.axisLeft(y)
+                    .tickSize(-innerWidth)
+                    .tickFormat('')
+                    .ticks(Math.min(5, maxValue + 1))
+            )
+            .call(axis => axis.select('.domain').remove())
+            .call(axis => axis.selectAll('line').attr('stroke', '#edf2f7'));
+
+        chartGroup
+            .selectAll('rect')
+            .data(chartData)
+            .join('rect')
+            .attr('x', d => x(d.label))
+            .attr('y', d => y(d.value))
+            .attr('width', x.bandwidth())
+            .attr('height', d => innerHeight - y(d.value))
+            .attr('rx', 8)
+            .attr('fill', '#6b69e5');
+
+        chartGroup
+            .selectAll('.bar-label')
+            .data(chartData)
+            .join('text')
+            .attr('class', 'bar-label')
+            .attr('x', d => x(d.label) + x.bandwidth() / 2)
+            .attr('y', d => y(d.value) - 8)
+            .attr('text-anchor', 'middle')
+            .text(d => d.value);
+    }
+
+    function buildSummaryFromFeedback(feedbackData) {
+        const sentimentCounts = {};
+        const monthlyCounts = {};
+
+        feedbackData.forEach(item => {
+            const sentiment = item.sentiment || 'Unknown';
+            sentimentCounts[sentiment] = (sentimentCounts[sentiment] || 0) + 1;
+
+            const month = item.timestamp ? item.timestamp.slice(0, 7) : 'Unknown';
+            monthlyCounts[month] = (monthlyCounts[month] || 0) + 1;
+        });
+
+        return {
+            sentiment_distribution: {
+                labels: Object.keys(sentimentCounts),
+                data: Object.values(sentimentCounts)
+            },
+            monthly_trends: {
+                labels: Object.keys(monthlyCounts).sort(),
+                data: Object.keys(monthlyCounts).sort().map(label => monthlyCounts[label])
+            }
+        };
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('filter-keyword').addEventListener('input', applyFilters);
+        document.getElementById('filter-sentiment').addEventListener('change', applyFilters);
+        document.getElementById('filter-user').addEventListener('change', applyFilters);
+        document.getElementById('reset-filters-btn').addEventListener('click', () => {
+            document.getElementById('filter-keyword').value = '';
+            document.getElementById('filter-sentiment').value = '';
+            document.getElementById('filter-user').value = '';
+            applyFilters();
+        });
+        loadAdminData();
+    });
+
+    window.addEventListener('resize', () => {
+        renderCharts(buildSummaryFromFeedback(visibleFeedbackData));
+    });
+</script>
+{% endblock %}

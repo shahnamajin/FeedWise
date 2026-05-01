@@ -1,0 +1,190 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="fw-bold">My Dashboard</h2>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#feedbackModal">
+            <i class="fa-solid fa-plus"></i> New Feedback
+        </button>
+    </div>
+
+    <div class="card p-4">
+        <h5 class="mb-3">Your Feedback History</h5>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Message</th>
+                        <th>Sentiment</th>
+                        <th>Score</th>
+                    </tr>
+                </thead>
+                <tbody id="feedback-list">
+                    <tr><td colspan="4" class="text-center">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Modal -->
+<div class="modal fade" id="feedbackModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Submit Feedback</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="modal-alert-container"></div>
+                <form id="new-feedback-form">
+                    <div class="mb-3">
+                        <textarea class="form-control" id="new-message" rows="4" placeholder="Your thoughts..." required></textarea>
+                        <div class="form-text">Write between 5 and 1000 characters.</div>
+                        <div class="invalid-feedback" id="new-message-error"></div>
+                    </div>
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary" id="submit-feedback-btn">Submit</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    if (!TokenManager.isAuthenticated()) {
+        window.location.href = '/login/';
+    }
+
+    function setFeedbackFieldError(message) {
+        const field = document.getElementById('new-message');
+        const error = document.getElementById('new-message-error');
+        field.classList.add('is-invalid');
+        error.textContent = message;
+    }
+
+    function clearFeedbackFieldError() {
+        const field = document.getElementById('new-message');
+        const error = document.getElementById('new-message-error');
+        field.classList.remove('is-invalid');
+        error.textContent = '';
+    }
+
+    function showFeedbackAlert(message) {
+        document.getElementById('modal-alert-container').innerHTML =
+            `<div class="alert alert-danger">${message}</div>`;
+    }
+
+    function validateFeedbackForm() {
+        const message = document.getElementById('new-message').value.trim();
+
+        clearFeedbackFieldError();
+
+        if (!message) {
+            setFeedbackFieldError('Feedback message is required.');
+            return false;
+        }
+
+        if (message.length < 5) {
+            setFeedbackFieldError('Feedback message must be at least 5 characters long.');
+            return false;
+        }
+
+        if (message.length > 1000) {
+            setFeedbackFieldError('Feedback message cannot exceed 1000 characters.');
+            return false;
+        }
+
+        return true;
+    }
+
+    async function loadFeedback() {
+        try {
+            const response = await fetch('/api/feedback/user/', {
+                headers: { 'Authorization': `Bearer ${TokenManager.getAccessToken()}` }
+            });
+            if (response.ok) {
+                const data = await response.json();
+                const tbody = document.getElementById('feedback-list');
+                tbody.innerHTML = '';
+                
+                if (data.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No feedback submitted yet.</td></tr>';
+                    return;
+                }
+
+                data.forEach(item => {
+                    tbody.innerHTML += `
+                        <tr>
+                            <td>${formatDate(item.timestamp)}</td>
+                            <td>${item.message}</td>
+                            <td><span class="badge badge-${item.sentiment}">${item.sentiment}</span></td>
+                            <td>${item.polarity_score.toFixed(2)}</td>
+                        </tr>
+                    `;
+                });
+            }
+        } catch (error) {
+            console.error('Error loading feedback:', error);
+        }
+    }
+
+    document.getElementById('new-feedback-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!validateFeedbackForm()) {
+            return;
+        }
+
+        const message = document.getElementById('new-message').value.trim();
+        const btn = document.getElementById('submit-feedback-btn');
+        const alertContainer = document.getElementById('modal-alert-container');
+        
+        alertContainer.innerHTML = '';
+        btn.disabled = true;
+        btn.innerHTML = 'Submitting...';
+        
+        try {
+            const response = await fetch('/api/feedback/', {
+                method: 'POST',
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${TokenManager.getAccessToken()}`
+                },
+                body: JSON.stringify({ message })
+            });
+
+            if (response.ok) {
+                const modal = bootstrap.Modal.getInstance(document.getElementById('feedbackModal'));
+                modal.hide();
+                document.getElementById('new-feedback-form').reset();
+                clearFeedbackFieldError();
+                loadFeedback();
+            } else {
+                const errorData = await response.json();
+                if (errorData.message) {
+                    const messageError = Array.isArray(errorData.message)
+                        ? errorData.message.join(' ')
+                        : String(errorData.message);
+                    setFeedbackFieldError(messageError);
+                    throw new Error(messageError);
+                }
+                throw new Error('Error submitting feedback.');
+            }
+        } catch (error) {
+            showFeedbackAlert(error.message || 'Error submitting feedback.');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = 'Submit';
+        }
+    });
+
+    document.getElementById('new-message').addEventListener('input', clearFeedbackFieldError);
+
+    document.addEventListener('DOMContentLoaded', loadFeedback);
+</script>
+{% endblock %}

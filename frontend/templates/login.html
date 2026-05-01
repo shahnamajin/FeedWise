@@ -1,0 +1,173 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-5">
+            <div class="card p-4">
+                <div class="text-center mb-4">
+                    <h3 class="fw-bold">Welcome Back</h3>
+                    <p class="text-muted">Sign in to your account</p>
+                </div>
+                
+                <div id="alert-container"></div>
+                
+                <form id="login-form" novalidate>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Username</label>
+                        <input type="text" class="form-control" id="username" required maxlength="150">
+                        <div class="invalid-feedback" id="username-error"></div>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold">Password</label>
+                        <div class="password-input-group">
+                            <input type="password" class="form-control" id="password" required>
+                            <button type="button" class="password-toggle-btn" data-target="password" aria-label="Show password">
+                                <i class="fa-regular fa-eye"></i>
+                            </button>
+                        </div>
+                        <div class="invalid-feedback" id="password-error"></div>
+                    </div>
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary" id="login-btn">Login</button>
+                    </div>
+                </form>
+                <div class="text-center mt-3">
+                    <small>Don't have an account? <a href="{% url 'register' %}">Register here</a></small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function setFieldError(fieldId, message) {
+        const field = document.getElementById(fieldId);
+        const error = document.getElementById(`${fieldId}-error`);
+        field.classList.add('is-invalid');
+        error.textContent = message;
+    }
+
+    function clearFieldError(fieldId) {
+        const field = document.getElementById(fieldId);
+        const error = document.getElementById(`${fieldId}-error`);
+        field.classList.remove('is-invalid');
+        error.textContent = '';
+    }
+
+    function showAlert(message) {
+        document.getElementById('alert-container').innerHTML = `
+            <div class="alert alert-danger" role="alert">
+                ${message}
+            </div>
+        `;
+    }
+
+    function applyApiFieldErrors(errorData) {
+        const fieldMap = {
+            username: 'username',
+            password: 'password'
+        };
+
+        Object.entries(errorData || {}).forEach(([field, errors]) => {
+            const fieldId = fieldMap[field];
+            if (!fieldId) {
+                return;
+            }
+
+            const message = Array.isArray(errors) ? errors.join(' ') : String(errors);
+            setFieldError(fieldId, message);
+        });
+    }
+
+    function validateLoginForm() {
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+        let isValid = true;
+
+        clearFieldError('username');
+        clearFieldError('password');
+
+        if (!username) {
+            setFieldError('username', 'Username is required.');
+            isValid = false;
+        }
+
+        if (!password) {
+            setFieldError('password', 'Password is required.');
+            isValid = false;
+        }
+
+        return isValid;
+    }
+
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!validateLoginForm()) {
+            return;
+        }
+
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+        const btn = document.getElementById('login-btn');
+        const alertContainer = document.getElementById('alert-container');
+        
+        alertContainer.innerHTML = '';
+        btn.disabled = true;
+        btn.innerHTML = 'Signing in...';
+        
+        try {
+            const response = await fetch('/api/users/login/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                TokenManager.setTokens(data.access, data.refresh);
+                
+                // Fetch user to check role and redirect
+                const userResponse = await fetch('/api/users/me/', {
+                    headers: { 'Authorization': `Bearer ${data.access}` }
+                });
+                const userData = await userResponse.json();
+                
+                if (userData.role === 'admin') {
+                    window.location.href = '/admin-dashboard/';
+                } else {
+                    window.location.href = '/dashboard/';
+                }
+            } else {
+                const errorData = await response.json();
+                applyApiFieldErrors(errorData);
+                throw new Error(
+                    errorData.detail ||
+                    'Invalid username or password.'
+                );
+            }
+        } catch (error) {
+            showAlert(error.message || 'Invalid username or password.');
+            btn.disabled = false;
+            btn.innerHTML = 'Login';
+        }
+    });
+
+    document.getElementById('username').addEventListener('input', () => clearFieldError('username'));
+    document.getElementById('password').addEventListener('input', () => clearFieldError('password'));
+
+    document.querySelectorAll('.password-toggle-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+            const input = document.getElementById(button.dataset.target);
+            const icon = button.querySelector('i');
+            const isPassword = input.type === 'password';
+
+            input.type = isPassword ? 'text' : 'password';
+            icon.className = isPassword ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+            button.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
+        });
+    });
+</script>
+{% endblock %}

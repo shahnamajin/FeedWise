@@ -1,0 +1,254 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-5">
+            <div class="card p-4">
+                <div class="text-center mb-4">
+                    <h3 class="fw-bold">Create Account</h3>
+                    <p class="text-muted">Join FeedWise today</p>
+                </div>
+                
+                <div id="alert-container"></div>
+                
+                <form id="register-form" novalidate>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Username</label>
+                        <input type="text" class="form-control" id="username" required maxlength="150">
+                        <div class="invalid-feedback" id="username-error"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Email</label>
+                        <input type="email" class="form-control" id="email" required>
+                        <div class="invalid-feedback" id="email-error"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Password</label>
+                        <div class="password-input-group">
+                            <input type="password" class="form-control" id="password" required>
+                            <button type="button" class="password-toggle-btn" data-target="password" aria-label="Show password">
+                                <i class="fa-regular fa-eye"></i>
+                            </button>
+                        </div>
+                        <div class="form-text">Use at least 8 characters with uppercase, lowercase, number, and special symbol.</div>
+                        <div class="invalid-feedback" id="password-error"></div>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold">Confirm Password</label>
+                        <div class="password-input-group">
+                            <input type="password" class="form-control" id="confirm-password" required>
+                            <button type="button" class="password-toggle-btn" data-target="confirm-password" aria-label="Show password">
+                                <i class="fa-regular fa-eye"></i>
+                            </button>
+                        </div>
+                        <div class="invalid-feedback" id="confirm-password-error"></div>
+                    </div>
+                    <!-- Hidden field for role, default is user -->
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary" id="register-btn">Register</button>
+                    </div>
+                </form>
+                <div class="text-center mt-3">
+                    <small>Already have an account? <a href="{% url 'login' %}">Login here</a></small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function setFieldError(fieldId, message) {
+        const field = document.getElementById(fieldId);
+        const error = document.getElementById(`${fieldId}-error`);
+        field.classList.add('is-invalid');
+        error.textContent = message;
+    }
+
+    function clearFieldError(fieldId) {
+        const field = document.getElementById(fieldId);
+        const error = document.getElementById(`${fieldId}-error`);
+        field.classList.remove('is-invalid');
+        error.textContent = '';
+    }
+
+    function showAlert(message) {
+        document.getElementById('alert-container').innerHTML = `
+            <div class="alert alert-danger" role="alert">
+                ${message}
+            </div>
+        `;
+    }
+
+    function applyApiFieldErrors(errorData) {
+        const fieldMap = {
+            username: 'username',
+            email: 'email',
+            password: 'password',
+            role: 'username'
+        };
+
+        Object.entries(errorData || {}).forEach(([field, errors]) => {
+            const fieldId = fieldMap[field];
+            if (!fieldId) {
+                return;
+            }
+
+            const message = Array.isArray(errors) ? errors.join(' ') : String(errors);
+            setFieldError(fieldId, message);
+        });
+    }
+
+    function validateRegistrationForm() {
+        const username = document.getElementById('username').value.trim();
+        const email = document.getElementById('email').value.trim();
+        const password = document.getElementById('password').value;
+        const confirmPassword = document.getElementById('confirm-password').value;
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        const usernamePattern = /^[\w.@+-]+$/;
+        const hasUppercase = /[A-Z]/.test(password);
+        const hasLowercase = /[a-z]/.test(password);
+        const hasNumber = /\d/.test(password);
+        const hasSpecial = /[^A-Za-z0-9]/.test(password);
+        let isValid = true;
+
+        ['username', 'email', 'password', 'confirm-password'].forEach(clearFieldError);
+
+        if (!username) {
+            setFieldError('username', 'Username is required.');
+            isValid = false;
+        } else if (username.length < 3) {
+            setFieldError('username', 'Username must be at least 3 characters long.');
+            isValid = false;
+        } else if (username.length > 150) {
+            setFieldError('username', 'Username cannot exceed 150 characters.');
+            isValid = false;
+        } else if (!usernamePattern.test(username)) {
+            setFieldError('username', 'Username can only contain letters, numbers, and ./@/+/-/_ characters.');
+            isValid = false;
+        }
+
+        if (!email) {
+            setFieldError('email', 'Email is required.');
+            isValid = false;
+        } else if (!emailPattern.test(email)) {
+            setFieldError('email', 'Enter a valid email address.');
+            isValid = false;
+        }
+
+        if (!password) {
+            setFieldError('password', 'Password is required.');
+            isValid = false;
+        } else if (password.length < 8) {
+            setFieldError('password', 'Password must be at least 8 characters long.');
+            isValid = false;
+        } else if (!hasUppercase) {
+            setFieldError('password', 'Password must contain at least one uppercase letter.');
+            isValid = false;
+        } else if (!hasLowercase) {
+            setFieldError('password', 'Password must contain at least one lowercase letter.');
+            isValid = false;
+        } else if (!hasNumber) {
+            setFieldError('password', 'Password must contain at least one number.');
+            isValid = false;
+        } else if (!hasSpecial) {
+            setFieldError('password', 'Password must contain at least one special character.');
+            isValid = false;
+        } else if (/^\d+$/.test(password)) {
+            setFieldError('password', 'Password cannot be entirely numeric.');
+            isValid = false;
+        }
+
+        if (!confirmPassword) {
+            setFieldError('confirm-password', 'Please confirm your password.');
+            isValid = false;
+        } else if (password !== confirmPassword) {
+            setFieldError('confirm-password', 'Passwords do not match.');
+            isValid = false;
+        }
+
+        return isValid;
+    }
+
+    function formatApiErrors(errorData) {
+        if (!errorData || typeof errorData !== 'object') {
+            return 'Registration failed. Please check your inputs.';
+        }
+
+        const messages = [];
+        Object.entries(errorData).forEach(([field, errors]) => {
+            const label = field.replace(/_/g, ' ');
+            const text = Array.isArray(errors) ? errors.join(' ') : errors;
+            messages.push(`${label}: ${text}`);
+        });
+
+        return messages.join('<br>');
+    }
+
+    document.getElementById('register-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!validateRegistrationForm()) {
+            return;
+        }
+
+        const username = document.getElementById('username').value.trim();
+        const email = document.getElementById('email').value.trim();
+        const password = document.getElementById('password').value;
+        const btn = document.getElementById('register-btn');
+        const alertContainer = document.getElementById('alert-container');
+        
+        alertContainer.innerHTML = '';
+        btn.disabled = true;
+        btn.innerHTML = 'Registering...';
+        
+        try {
+            const response = await fetch('/api/users/register/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, email, password, role: 'user' })
+            });
+
+            if (response.ok) {
+                // Auto login
+                const loginRes = await fetch('/api/users/login/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                
+                if (loginRes.ok) {
+                    const data = await loginRes.json();
+                    TokenManager.setTokens(data.access, data.refresh);
+                    window.location.href = '/dashboard/';
+            }
+        } else {
+            const errorData = await response.json();
+            applyApiFieldErrors(errorData);
+            throw new Error(formatApiErrors(errorData));
+        }
+        } catch (error) {
+            showAlert(error.message || 'Registration failed. Please check your inputs.');
+            btn.disabled = false;
+            btn.innerHTML = 'Register';
+        }
+    });
+
+    ['username', 'email', 'password', 'confirm-password'].forEach((fieldId) => {
+        document.getElementById(fieldId).addEventListener('input', () => clearFieldError(fieldId));
+    });
+
+    document.querySelectorAll('.password-toggle-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+            const input = document.getElementById(button.dataset.target);
+            const icon = button.querySelector('i');
+            const isPassword = input.type === 'password';
+
+            input.type = isPassword ? 'text' : 'password';
+            icon.className = isPassword ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+            button.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
+        });
+    });
+</script>
+{% endblock %}

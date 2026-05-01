@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container mt-4">
+    <!-- Hero Section -->
+    <div class="hero-section shadow-sm">
+        <h1 class="hero-title">Welcome to FeedWise</h1>
+        <p class="lead text-muted mx-auto" style="max-width: 600px;">
+            Your feedback drives our innovation. Share your thoughts with us, and our Smart Sentiment Analysis engine will help us understand your experience better.
+        </p>
+    </div>
+
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <div class="card p-4">
+                <h4 class="mb-4 text-center fw-bold"><i class="fa-solid fa-paper-plane text-primary"></i> Submit Feedback</h4>
+                
+                <div id="alert-container"></div>
+                
+                <form id="feedback-form">
+                    <div class="mb-3">
+                        <label for="message" class="form-label fw-semibold">Your Message</label>
+                        <textarea class="form-control" id="message" rows="5" placeholder="Tell us what you think..." required></textarea>
+                    </div>
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg" id="submit-btn">Submit Feedback</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.getElementById('feedback-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const message = document.getElementById('message').value;
+        const btn = document.getElementById('submit-btn');
+        const alertContainer = document.getElementById('alert-container');
+        
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Submitting...';
+        
+        try {
+            const headers = {
+                'Content-Type': 'application/json'
+            };
+            if (TokenManager.isAuthenticated()) {
+                headers['Authorization'] = `Bearer ${TokenManager.getAccessToken()}`;
+            }
+
+            const response = await fetch('/api/feedback/', {
+                method: 'POST',
+                headers: headers,
+                body: JSON.stringify({ message })
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                alertContainer.innerHTML = `
+                    <div class="alert alert-success alert-dismissible fade show" role="alert">
+                        <strong>Thank you!</strong> Your feedback was received.
+                        <br><small>Sentiment Detected: <span class="badge badge-${data.sentiment}">${data.sentiment}</span></small>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                `;
+                document.getElementById('feedback-form').reset();
+            } else {
+                throw new Error('Failed to submit feedback');
+            }
+        } catch (error) {
+            alertContainer.innerHTML = `
+                <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                    <strong>Error!</strong> Could not submit feedback. Please try again.
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            `;
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = 'Submit Feedback';
+        }
+    });
+</script>
+{% endblock %}
